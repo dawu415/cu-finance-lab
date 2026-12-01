@@ -1,0 +1,21 @@
+# A single Postgres holding both the fake core and the reporting copy.
+# Host port 5433 avoids clashing with a Postgres you may already run on 5432.
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: postgres   # lab only
+      POSTGRES_DB: culab
+    ports:
+      - "5433:5432"
+    volumes:
+      - ./sql:/docker-entrypoint-initdb.d:ro   # runs once, on first start
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d culab"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  pgdata:

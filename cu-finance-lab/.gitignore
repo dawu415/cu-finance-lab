@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+exports/
+logs/
+evals/results/
+evals/answer_key.json
+.env

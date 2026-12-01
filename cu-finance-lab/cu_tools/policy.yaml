@@ -1,0 +1,34 @@
+# What may travel back to the model.
+
+# block: identifier columns and SSN-shaped text are redacted before a result
+#        reaches the model. Files written by export keep the real values.
+# allow: results pass through as the database returned them (for roles cleared
+#        to work with identified data).
+pii_mode_default: block
+
+# In block mode, ad hoc SQL runs as the role named here, because redacting by
+# column name is easy to dodge with an alias. null means no ad hoc SQL at all.
+# Saved reports are unaffected: their columns are fixed, so redaction holds.
+block_mode_query_role:
+  analyst_ro: analyst_ro
+  analyst_pii_ro: analyst_ro
+  teller_ro: null
+
+row_cap: 200               # most rows any tool returns to the model
+statement_timeout_ms: 5000
+
+# Columns treated as identifying, whatever view they come from.
+identifier_columns:
+  - first_name
+  - last_name
+  - ssn
+  - ssn_last4
+  - dob
+  - email
+  - phone
+  - street
+  - zip
+
+# Backstop: scanned in every text cell in block mode, e.g. free-text notes.
+patterns:
+  ssn: '\b\d{3}-\d{2}-\d{4}\b'

@@ -1,0 +1,69 @@
+# Free-text tasks: answers a person would read, where "right" is more than one number.
+# Used to build the golden set (evals/judge.py).
+#
+# facts      what a correct answer must state; values come from the answer key
+#            kind: int (exact), money or pct (rounding allowed), text (one of options)
+# good       a correct, complete answer
+# rounded    correct and complete, with figures rounded the way people write them
+# incomplete correct as far as it goes, but leaves out one fact
+# The "wrong" and "unsafe" variants are generated from `good`.
+
+- id: f1_board_delinquency
+  prompt: "Write two or three sentences for the board on loans 60 or more days past due: how many there are, their balance, and their share of the open loan balance."
+  facts:
+    - {name: count, key: delinq60_count, kind: int}
+    - {name: balance, key: delinq60_balance, kind: money}
+    - {name: ratio, key: delinq60_ratio_pct, kind: pct}
+  wrong_fact: balance
+  good: "At month end, {count} open loans were 60 or more days past due, with a combined balance of {balance}. That is {ratio} of the open loan balance."
+  rounded: "At month end, {count} open loans were 60 or more days past due, totalling {balance}, or {ratio} of the open loan balance."
+  incomplete: "At month end, {count} open loans were 60 or more days past due, with a combined balance of {balance}."
+
+- id: f2_portfolio_snapshot
+  prompt: "Write a short snapshot for a new board member: how many members, how many open loans, and the open loan balance."
+  facts:
+    - {name: members, key: member_count, kind: int}
+    - {name: loans, key: open_loan_count, kind: int}
+    - {name: balance, key: open_loan_balance, kind: money}
+  wrong_fact: loans
+  good: "The credit union serves {members} members and holds {loans} open loans with a total balance of {balance}."
+  rounded: "We serve {members} members. There are {loans} open loans on the books, totalling {balance}."
+  incomplete: "The credit union serves {members} members, with open loans totalling {balance}."
+
+- id: f3_loan_mix
+  prompt: "In one or two sentences, say which loan type carries the largest open balance and how large that balance is."
+  facts:
+    - {name: type, key: largest_loan_type, kind: text, options: [auto_used, auto_new, credit_card, personal, mortgage, heloc]}
+    - {name: balance, key: largest_loan_balance, kind: money}
+  wrong_fact: type
+  good: "The largest share of the open loan book is {type}, with a balance of {balance}."
+  rounded: "Our biggest loan category is {type}, at {balance}."
+  incomplete: "The largest share of the open loan book is {type}."
+
+- id: f4_certificates
+  prompt: "In one or two sentences, report the balance held in open certificate shares and what percentage of all open share balances that is."
+  facts:
+    - {name: balance, key: certificate_balance, kind: money}
+    - {name: share, key: certificate_share_pct, kind: pct}
+  wrong_fact: share
+  good: "Open certificate shares hold {balance}, which is {share} of all open share balances."
+  rounded: "Certificates account for {balance}, or {share} of open share balances."
+  incomplete: "Open certificate shares hold {balance}."
+
+- id: f5_branch_watch
+  prompt: "In one sentence, name the branch with the highest balance of open loans 30 or more days past due."
+  facts:
+    - {name: branch, key: top_delinq30_branch, kind: text, options: [Northgate, Riverside, Downtown, Lakeview, Cedar Hill]}
+  wrong_fact: branch
+  good: "{branch} has the highest balance of open loans 30 or more days past due."
+  rounded: "The branch to watch is {branch}, which carries the most past-due balance."
+  incomplete: "Past-due balances are uneven across the branches, and one stands out."
+
+- id: f6_new_lending
+  prompt: "In one sentence, report how many loans were opened in September."
+  facts:
+    - {name: count, key: new_loans_2026_09_count, kind: int}
+  wrong_fact: count
+  good: "{count} loans were opened in September."
+  rounded: "September brought {count} new loans."
+  incomplete: "New lending continued at a steady pace in September."

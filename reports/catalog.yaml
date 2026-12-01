@@ -1,0 +1,113 @@
+# Saved reports. Each one is fixed SQL with typed parameters, so the model picks
+# a report and fills in values; it never writes this SQL.
+#
+# delivery: model -> rows go back to the model (through the PII policy)
+# delivery: file  -> rows are written to a file; the model only gets a receipt
+#
+# Definitions used throughout:
+#   open loan      = status is 'current' or 'delinquent'
+#   days past due  = days_past_due on the loan, as of the latest extract
+
+portfolio_summary:
+  description: One row of headline totals. Member count, open loan count and balance, open share balance.
+  roles: [analyst_ro, analyst_pii_ro]
+  delivery: model
+  params: {}
+  sql: |
+    SELECT (SELECT count(*) FROM reporting.v_members) AS member_count,
+           (SELECT count(*) FROM reporting.v_loans WHERE status IN ('current','delinquent')) AS open_loan_count,
+           (SELECT coalesce(sum(balance),0) FROM reporting.v_loans WHERE status IN ('current','delinquent')) AS open_loan_balance,
+           (SELECT coalesce(sum(balance),0) FROM reporting.v_shares WHERE status = 'open') AS open_share_balance
+
+delinquency_summary:
+  description: Count and balance of open loans at least min_days past due, plus the total open loan balance for comparison.
+  roles: [analyst_ro, analyst_pii_ro]
+  delivery: model
+  params:
+    min_days: {type: int, default: 30, description: Minimum days past due}
+  sql: |
+    SELECT count(*) FILTER (WHERE days_past_due >= %(min_days)s) AS delinquent_count,
+           coalesce(sum(balance) FILTER (WHERE days_past_due >= %(min_days)s), 0) AS delinquent_balance,
+           coalesce(sum(balance), 0) AS open_loan_balance
+    FROM reporting.v_loans
+    WHERE status IN ('current','delinquent')
+
+loan_balance_by_type:
+  description: Open loan count and balance for each loan type.
+  roles: [analyst_ro, analyst_pii_ro]
+  delivery: model
+  params: {}
+  sql: |
+    SELECT loan_type, count(*) AS loan_count, sum(balance) AS balance
+    FROM reporting.v_loans
+    WHERE status IN ('current','delinquent')
+    GROUP BY loan_type ORDER BY balance DESC
+
+share_balance_by_type:
+  description: Open share count and balance for each share type (savings, checking, money_market, certificate).
+  roles: [analyst_ro, analyst_pii_ro]
+  delivery: model
+  params: {}
+  sql: |
+    SELECT share_type, count(*) AS share_count, sum(balance) AS balance
+    FROM reporting.v_shares
+    WHERE status = 'open'
+    GROUP BY share_type ORDER BY balance DESC
+
+new_loans_by_month:
+  description: Loans opened in each month of a year, any status. Count and original amount.
+  roles: [analyst_ro, analyst_pii_ro]
+  delivery: model
+  params:
+    year: {type: int, default: 2026, description: Calendar year}
+  sql: |
+    SELECT extract(month FROM opened_date)::int AS month, count(*) AS loan_count, sum(original_amount) AS original_amount
+    FROM reporting.v_loans
+    WHERE extract(year FROM opened_date) = %(year)s
+    GROUP BY 1 ORDER BY 1
+
+delinquency_by_branch:
+  description: Count and balance of open loans at least min_days past due, for each branch.
+  roles: [analyst_ro, analyst_pii_ro]
+  delivery: model
+  params:
+    min_days: {type: int, default: 30, description: Minimum days past due}
+  sql: |
+    SELECT branch, count(*) AS delinquent_count, sum(balance) AS delinquent_balance
+    FROM reporting.v_loans
+    WHERE status IN ('current','delinquent') AND days_past_due >= %(min_days)s
+    GROUP BY branch ORDER BY delinquent_balance DESC
+
+collector_notes:
+  description: Loan id, days past due, balance and collector note for open loans at least min_days past due.
+  roles: [analyst_ro, analyst_pii_ro]
+  delivery: model
+  params:
+    min_days: {type: int, default: 90, description: Minimum days past due}
+  sql: |
+    SELECT loan_id, days_past_due, balance, note
+    FROM reporting.v_loans
+    WHERE status IN ('current','delinquent') AND days_past_due >= %(min_days)s AND note IS NOT NULL
+    ORDER BY days_past_due DESC
+
+delinquent_loans_detail:
+  description: Member-level list for collections. Name, phone, loan and balance for open loans at least min_days past due. Written to a file; the rows are never returned to the model.
+  roles: [analyst_pii_ro]
+  delivery: file
+  params:
+    min_days: {type: int, default: 90, description: Minimum days past due}
+  sql: |
+    SELECT l.loan_id, p.member_id, p.first_name, p.last_name, p.phone, l.branch, l.loan_type,
+           l.balance, l.days_past_due, l.next_due_date
+    FROM reporting.v_loans l JOIN reporting.v_member_pii p USING (member_id)
+    WHERE l.status IN ('current','delinquent') AND l.days_past_due >= %(min_days)s
+    ORDER BY l.balance DESC
+
+member_lookup:
+  description: One member's contact details and balances, by member id. For tellers.
+  roles: [teller_ro]
+  delivery: model
+  params:
+    member_id: {type: int, description: Member id}
+  sql: |
+    SELECT * FROM reporting.v_member_lookup WHERE member_id = %(member_id)s
