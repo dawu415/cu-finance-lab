@@ -7,10 +7,10 @@ REPEAT ?= 1
 A ?= human
 B ?= rule
 
-.PHONY: up down reset seed extract extract-loop check selftest eval mcp golden judge agree trend view-on view-off view-status all
+.PHONY: up down reset seed extract extract-loop check check-http selftest eval mcp http exports-ls exports-get audit golden judge agree trend view-on view-off view-status all
 
-up:            ## start Postgres and wait until it is ready
-	docker compose up -d --wait
+up:            ## start Postgres and the shared MCP server, and wait until both are healthy
+	docker compose up -d --wait --build
 
 down:
 	docker compose down
@@ -32,6 +32,10 @@ check:         ## lockdown checks, MCP round trip, loop plumbing
 	$(PY) tests/check_mcp.py
 	$(PY) tests/check_loops.py
 	$(PY) tests/check_judge.py
+	$(PY) tests/check_http.py
+
+check-http:    ## the shared-server checks only (starts its own copy on a spare port)
+	$(PY) tests/check_http.py
 
 selftest:      ## run the eval tasks with the scripted client (no model)
 	$(PY) evals/run_eval.py --client scripted
@@ -63,5 +67,17 @@ view-status:
 
 mcp:           ## run the MCP server on stdio (normally the client app starts it)
 	$(PY) mcp_server/server.py
+
+http:          ## run the shared MCP server outside Docker, on port 8766 so it does not clash with the container
+	MCP_TOKENS_FILE=mcp_server/tokens.lab.json MCP_PORT=8766 CU_EXPORT_RECEIPT=reference $(PY) mcp_server/server.py --http
+
+exports-ls:    ## list files the shared server has written (they live in a volume, not in this folder)
+	docker compose exec mcp ls -l /exports
+
+exports-get:   ## make exports-get FILE=delinquent_loans_detail-....csv   (stands in for staff opening the share)
+	docker compose cp mcp:/exports/$(FILE) .
+
+audit:         ## last 20 calls the shared server handled, with who made them
+	docker compose exec mcp tail -n 20 /logs/audit.jsonl
 
 all: seed extract check selftest

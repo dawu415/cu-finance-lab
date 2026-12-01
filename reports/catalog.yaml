@@ -111,3 +111,13 @@ member_lookup:
     member_id: {type: int, description: Member id}
   sql: |
     SELECT * FROM reporting.v_member_lookup WHERE member_id = %(member_id)s
+
+charged_off_summary:
+  description: Count and balance of charged-off loans, for each loan type.
+  roles: [analyst_ro, analyst_pii_ro]
+  delivery: model
+  params: {}
+  sql: |
+    SELECT loan_type, count(*) AS loan_count, sum(balance) AS balance
+    FROM reporting.v_loans WHERE status = 'charged_off'
+    GROUP BY loan_type ORDER BY balance DESC

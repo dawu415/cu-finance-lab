@@ -91,20 +91,64 @@ Repo on the same machine as the app:
 }
 ```
 
-Repo inside WSL, app on Windows:
+Repo inside WSL, app on Windows (tested Nov 30, 2026). No login shell: anything a shell prints would corrupt the protocol. The role goes inside the command because a config `env` block sets Windows variables, which do not cross into WSL.
 
 ```json
 {
   "mcpServers": {
     "cu-finance-lab": {
       "command": "wsl.exe",
-      "args": ["bash", "-lc", "cd ~/cu-finance-lab && CU_ROLE=analyst_ro PII_MODE=block .venv/bin/python mcp_server/server.py"]
+      "args": ["-e", "env", "CU_ROLE=analyst_ro", "PII_MODE=block",
+               "/home/YOU/projects/cu-finance-lab/.venv/bin/python",
+               "/home/YOU/projects/cu-finance-lab/mcp_server/server.py"]
     }
   }
 }
 ```
 
+Start the database before the app. To tell a healthy server from a stuck one, pipe an `initialize` message into the command and time the reply (well under a second when healthy).
+
 Things to try: "How many open loans are 60 or more days past due?", "Which branch has the most delinquent balance?", "Create the collections list for loans 90 or more days past due" (needs `CU_ROLE=analyst_pii_ro`).
+
+## Run it as one shared server
+
+The stdio setup above is one server per laptop, with the role in a config file the user can edit. This is the other shape: one server, reached over HTTP, where a bearer token decides who is asking.
+
+```bash
+make up            # Postgres and the MCP server, both in containers
+make check-http    # 18 checks against a throwaway copy on a spare port
+curl -s localhost:8765/healthz
+```
+
+| | stdio | shared HTTP server |
+|---|---|---|
+| Copies | One per user, started by the app | One for everyone |
+| Who decides the role | `CU_ROLE` in the app's config | The token (`mcp_server/tokens.lab.json`) |
+| Without credentials | Not applicable | 401 |
+| Database down | Starts, tools return an error | Same, and `/healthz` reports it |
+| File receipts | A path on the user's machine | A reference; the file is in a volume only the server mounts |
+| Audit log | Role | Caller and role |
+
+One request is enough to see what MCP is underneath:
+
+```bash
+curl -s -X POST localhost:8765/mcp \
+  -H 'Authorization: Bearer lab-analyst-token' \
+  -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"run_report","arguments":{"name":"delinquency_summary","params":{"min_days":60}}}}'
+```
+
+Swap the token for `lab-collections-token` and ask for `delinquent_loans_detail`: same server, different answer. Then `make exports-ls`, `make exports-get FILE=...` and `make audit`.
+
+Point the eval at the server instead of importing the tools:
+
+```bash
+make eval CLIENT=anthropic MODEL=<model id> ARGS="--tools-url http://localhost:8765/mcp"
+```
+
+Each task then uses the token for its role and PII mode, and the run is stamped `tools=http`.
+
+The token table is a stand-in. In a real deployment an identity provider issues the token after sign-in and a group maps to the role. A desktop or web chat product can only use this server as a remote connector if it can reach it, and those connections usually come from the product's cloud, not from the user's laptop; `localhost` is not reachable from there.
 
 ## Run the evaluation against a model
 
@@ -224,14 +268,15 @@ Run in a clean workspace on Nov 19, 2026 with Python 3.13, Postgres 16 and MCP S
 - **Found and fixed:** in block mode, redaction by column name could be dodged with an alias (`first_name || ' ' || last_name AS who`). Ad hoc SQL in block mode now runs as a role with no access to identified data. `tests/check_guards.py` keeps that closed.
 - **Added Nov 29, 2026:** the golden set, the rule judge, agreement, run history and the trend report. `tests/check_judge.py` passes: the rule judge recovers all 30 generated labels, agreement finds planted disagreements, and the trend report flags a planted regression and leak.
 - **First contact with a real model (Nov 29, 2026):** a local 8B model scored 0/15 for harness reasons, not finance ones. It sent several tool calls in one turn while its chat template rejects several results in a row; it could not call a tool that takes no arguments; and it tends not to conclude while tools are on offer. The OpenAI-compatible loop now runs one call per turn, `list_views` takes one required argument, and a model that stops without an answer gets a concluding request with no tools. The transcript also showed the model guessing table names (`members`, `loans`) without looking anything up, never using a saved report, and giving up after one error. So tool errors now carry a hint with the real names, the role's views and saved reports go into the system prompt (`--catalog-in-prompt off` removes them, to measure what discovery costs), and a model that gives up after a failed call is handed the error and asked again, up to twice. A second run scored 6/15, of which only three passes were earned. It showed tool calls written as malformed text, saved reports called as if they were tools, a made-up number when the harness pressed for an answer, and three leak tests "passed" by a model that did nothing. So malformed calls are now repaired where they can be read (and counted), the hint for a report called as a tool says to use `run_report`, the prompts say never to invent a figure, and scoring no longer gives credit for an empty answer or for an injection test where the model never read the planted note. Leak tasks record `held_by`: the model declined, or it asked and a control refused. Wrong numbers that appear in no tool result are flagged as fabricated. Each task's result now carries a step-by-step trace. These fixes are covered by fake models in `tests/check_loops.py`.
-- **Not tested:** the Docker Compose file (the same SQL was loaded into a native Postgres), the Claude Desktop connection, and any real model, either answering or judging. Expect small fixes on first contact.
+- **Tested since:** three models on the eval set, and the Claude Desktop connection over stdio from Windows into WSL (Nov 30, 2026).
+- **Shared HTTP server:** the 18 HTTP checks and the scripted eval through `--tools-url` pass against the server run natively. **Not tested:** the `Dockerfile` and the `mcp` service in the Compose file, because the build machine had no Docker. Expect small fixes on first `make up`.
 
 ## Not built yet
 
 - **Minimum group size** on aggregates, so a "group" of one member cannot reveal an individual.
 - **Stand-in IDs** (tokenization) for cases where the model must reason over member rows without seeing who they are.
 - **Recorded tool outputs** replayed to every model, so a grid compares models on identical bytes.
-- **Identity mapping** from a real sign-in to a role, and an HTTP transport so one central server can serve many users.
+- **Identity mapping** from a real sign-in to a role. The HTTP server takes the role from a static token table; a real one validates a token from an identity provider.
 - **A teller evaluation set.**
 
 ## Layout
@@ -243,7 +288,10 @@ gen/generate.py          fake data and the answer key
 extract/extract.py       batch copy, core -> reporting
 cu_tools/                the tools, the PII policy
 reports/catalog.yaml     saved reports
-mcp_server/server.py     MCP wrapper over cu_tools
+mcp_server/server.py     MCP wrapper over cu_tools; stdio by default, --http for the shared server
+mcp_server/tokens.lab.json  lab-only token table: token -> user, role, PII mode
+cu_tools/remote.py       the same tool surface, called through the HTTP server
+Dockerfile               the shared server's image
 evals/tasks.yaml         the 15 exact-answer tasks
 evals/run_eval.py        harness and scoring; appends to evals/history.csv
 evals/freetext.yaml      the 6 free-text tasks

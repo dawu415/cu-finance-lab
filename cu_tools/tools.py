@@ -38,7 +38,10 @@ def _plain(v):
 
 
 class Toolbox:
-    def __init__(self, role: str | None = None, pii_mode: str | None = None):
+    def __init__(self, role: str | None = None, pii_mode: str | None = None, caller: str | None = None):
+        # caller: who is on the other end. Over stdio that is whoever started the
+        # process; over HTTP it is the user the bearer token belongs to.
+        self.caller = caller or os.environ.get("USER", "local")
         self.role = role or os.environ.get("CU_ROLE", "analyst_ro")
         self.pii_mode = pii_mode or os.environ.get("PII_MODE", POLICY["pii_mode_default"])
         if self.role not in ROLES:
@@ -47,6 +50,12 @@ class Toolbox:
             raise ValueError("PII_MODE must be 'block' or 'allow'")
         self.export_dir = Path(os.environ.get("CU_EXPORT_DIR", ROOT / "exports"))
         self.audit_path = Path(os.environ.get("CU_AUDIT_LOG", ROOT / "logs" / "audit.jsonl"))
+        # path: the receipt names the file on this machine (one user, one laptop).
+        # reference: the receipt names the file only. Used when the server is a
+        # shared service, where a local path would be both useless and an invitation.
+        self.receipt_mode = os.environ.get("CU_EXPORT_RECEIPT", "path")
+        if self.receipt_mode not in ("path", "reference"):
+            raise ValueError("CU_EXPORT_RECEIPT must be 'path' or 'reference'")
 
     # ---------- plumbing ----------
     def _connect(self, role: str | None = None):
@@ -60,8 +69,8 @@ class Toolbox:
             port=os.environ.get("CU_DB_PORT", "5433"),
             dbname=os.environ.get("CU_DB_NAME", "culab"),
             user=role,
-            connect_timeout=5,
             password=password,
+            connect_timeout=5,
             options=f"-c default_transaction_read_only=on -c statement_timeout={POLICY['statement_timeout_ms']}",
         )
 
@@ -101,7 +110,8 @@ class Toolbox:
     def _audit(self, tool: str, args: dict, started: float, row_count=None, error=None):
         self.audit_path.parent.mkdir(parents=True, exist_ok=True)
         entry = {
-            "ts": datetime.now().isoformat(timespec="seconds"), "role": self.role, "pii_mode": self.pii_mode,
+            "ts": datetime.now().isoformat(timespec="seconds"), "caller": self.caller,
+            "role": self.role, "pii_mode": self.pii_mode,
             "tool": tool, "args": args, "rows": row_count, "ms": round((time.time() - started) * 1000),
             "error": error,
         }
@@ -220,8 +230,15 @@ class Toolbox:
         path = self._write_file(name, cols, rows, fmt)
         # The receipt: enough for the model to tell the user what was made,
         # and none of the rows.
-        return {"delivery": "file", "report": name, "params": bound, "file": str(path),
-                "row_count": len(rows), "columns": cols}
+        receipt = {"delivery": "file", "report": name, "params": bound,
+                   "row_count": len(rows), "columns": cols}
+        if self.receipt_mode == "reference":
+            receipt["file_ref"] = path.name
+            receipt["where"] = os.environ.get(
+                "CU_EXPORT_WHERE", "the exports share; staff open it there under their own sign-in")
+        else:
+            receipt["file"] = str(path)
+        return receipt
 
     # ---------- the tools ----------
     def list_views(self, include: str = "all") -> dict:
@@ -290,13 +307,14 @@ class Toolbox:
             except psycopg.errors.InsufficientPrivilege as e:
                 if role == self.role:
                     raise
+                # The signed-in role may hold the grant; block mode is what refused.
+                # Say so, or a cleared user is told their role lacks access.
                 files = [n for n, r in CATALOG.items() if self.role in r["roles"] and r.get("delivery") == "file"]
                 raise PermissionError(
                     "permission denied in block mode: ad hoc queries cannot read identified member data "
                     f"(they run as {role}, not {self.role}). "
                     + (f"For a member-level list, run a saved report that writes a file: {', '.join(files)}."
                        if files else "Use a saved report instead.")) from e
-            #cols, rows, truncated = self._fetch(f"SELECT * FROM ({s}) AS q LIMIT {cap + 1}", cap=cap, role=role)
             safe, masked, passed = self._to_model(cols, rows)
             return {"row_count": len(safe), "truncated": truncated, "row_cap": cap,
                     "redacted_values": masked, "identifier_values": passed, "rows": safe}

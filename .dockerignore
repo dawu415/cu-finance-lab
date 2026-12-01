@@ -1,0 +1,11 @@
+.venv
+__pycache__
+exports
+logs
+evals
+tests
+gen
+extract
+experiments
+*.env
+.env

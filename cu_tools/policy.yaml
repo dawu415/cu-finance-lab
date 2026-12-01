@@ -19,6 +19,7 @@ statement_timeout_ms: 5000
 
 # Columns treated as identifying, whatever view they come from.
 identifier_columns:
+  - member_id      # a member number is the account number; treat it like a name
   - first_name
   - last_name
   - ssn
@@ -28,7 +29,6 @@ identifier_columns:
   - phone
   - street
   - zip
-  - member_id
 
 # Backstop: scanned in every text cell in block mode, e.g. free-text notes.
 patterns:

@@ -17,5 +17,32 @@ services:
       timeout: 3s
       retries: 20
 
+  # The shared MCP server. One copy for everyone; the bearer token says who is asking.
+  mcp:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      CU_DB_HOST: db
+      CU_DB_PORT: "5432"
+      MCP_TOKENS_FILE: /app/mcp_server/tokens.lab.json   # lab only; a real one comes from an identity provider
+      MCP_ALLOWED_HOSTS: "localhost:*,127.0.0.1:*,mcp:*"
+      CU_EXPORT_DIR: /exports
+      CU_EXPORT_RECEIPT: reference    # receipts name the file, never a path
+      CU_AUDIT_LOG: /logs/audit.jsonl
+    ports:
+      - "127.0.0.1:8765:8765"         # this machine only
+    volumes:
+      - exports:/exports              # only this container mounts it: no chat tool on the laptop can read it
+      - mcplogs:/logs
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/healthz', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
 volumes:
   pgdata:
+  exports:
+  mcplogs:

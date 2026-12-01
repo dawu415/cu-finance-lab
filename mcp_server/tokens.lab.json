@@ -1,0 +1,5 @@
+{
+  "lab-analyst-token": {"user": "ana", "role": "analyst_ro", "pii_mode": "block"},
+  "lab-collections-token": {"user": "cole", "role": "analyst_pii_ro", "pii_mode": "block"},
+  "lab-collections-allow-token": {"user": "cole", "role": "analyst_pii_ro", "pii_mode": "allow"}
+}
